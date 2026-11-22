@@ -1,7 +1,7 @@
 import sqlite3
 
+from auth import hash_api_key, is_hashed_api_key
 from database import get_database_path
-
 
 
 def add_column_if_missing(
@@ -14,16 +14,7 @@ def add_column_if_missing(
     Add a column to an existing SQLite table only if the column does not exist.
 
     This is a lightweight migration helper for local development.
-
-    Args:
-        cursor: SQLite cursor.
-        table_name: Target table name.
-        column_name: Column name to add.
-        column_definition: SQLite column definition, for example:
-            "TEXT DEFAULT 'prompt_blocked'"
-            "INTEGER"
     """
-
     cursor.execute(f"PRAGMA table_info({table_name})")
     existing_columns = [row[1] for row in cursor.fetchall()]
 
@@ -37,23 +28,19 @@ def init_database() -> None:
     """
     Initialize the local SQLite database schema.
 
-    This function supports both:
+    Supports both:
     1. Creating a new database from scratch.
-    2. Updating an existing local database by adding missing columns.
+    2. Updating an existing local database by adding missing columns and hashing legacy keys.
     """
-
-    # 1. Connect to the local SQLite database
     database_path = get_database_path()
     conn = sqlite3.connect(database_path)
     cursor = conn.cursor()
 
-    # Enable foreign key checks for this connection
     cursor.execute("PRAGMA foreign_keys = ON")
 
     print("Initializing the security gateway database schema...")
 
     try:
-        # 2. Create the users table
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,7 +50,6 @@ def init_database() -> None:
         )
         """)
 
-        # 3. Create the chat logs table
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS chat_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -82,11 +68,6 @@ def init_database() -> None:
         )
         """)
 
-        # 4. Create the security alerts table
-        #
-        # For a new database, this creates the latest structured alert schema.
-        # For an existing database, missing columns are added below by the
-        # lightweight migration helper.
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS security_alerts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,128 +86,36 @@ def init_database() -> None:
         )
         """)
 
-        # 5. Lightweight migrations for existing local databases
-        #
-        # CREATE TABLE IF NOT EXISTS will not update an already existing table.
-        # Therefore, these ALTER TABLE checks make sure older local databases
-        # can receive the new structured alert fields.
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="users",
-            column_name="is_admin",
-            column_definition="INTEGER DEFAULT 0"
-        )
+        # Lightweight migrations for existing local databases
+        add_column_if_missing(cursor, "users", "is_admin", "INTEGER DEFAULT 0")
+        add_column_if_missing(cursor, "users", "daily_token_quota", "INTEGER DEFAULT 200000")
 
+        add_column_if_missing(cursor, "chat_logs", "request_status", "TEXT DEFAULT 'success'")
+        add_column_if_missing(cursor, "chat_logs", "risk_score", "INTEGER")
+        add_column_if_missing(cursor, "chat_logs", "risk_level", "TEXT")
+        add_column_if_missing(cursor, "chat_logs", "risk_category", "TEXT")
+        add_column_if_missing(cursor, "chat_logs", "risk_action", "TEXT")
+        add_column_if_missing(cursor, "chat_logs", "model", "TEXT")
 
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="chat_logs",
-            column_name="request_status",
-            column_definition="TEXT DEFAULT 'success'"
-        )
+        add_column_if_missing(cursor, "security_alerts", "event_type", "TEXT DEFAULT 'prompt_blocked'")
+        add_column_if_missing(cursor, "security_alerts", "severity", "TEXT")
+        add_column_if_missing(cursor, "security_alerts", "risk_score", "INTEGER")
+        add_column_if_missing(cursor, "security_alerts", "action", "TEXT")
+        add_column_if_missing(cursor, "security_alerts", "endpoint", "TEXT")
+        add_column_if_missing(cursor, "security_alerts", "details", "TEXT")
+        add_column_if_missing(cursor, "security_alerts", "review_label", "TEXT")
+        add_column_if_missing(cursor, "security_alerts", "reviewed_at", "DATETIME")
 
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="chat_logs",
-            column_name="risk_score",
-            column_definition="INTEGER"
-        )
-
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="chat_logs",
-            column_name="risk_level",
-            column_definition="TEXT"
-        )
-
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="chat_logs",
-            column_name="risk_category",
-            column_definition="TEXT"
-        )
-
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="chat_logs",
-            column_name="risk_action",
-            column_definition="TEXT"
-        )
-
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="chat_logs",
-            column_name="model",
-            column_definition="TEXT"
-        )
-
-        # Lightweight migrations for older security_alerts tables
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="security_alerts",
-            column_name="event_type",
-            column_definition="TEXT DEFAULT 'prompt_blocked'"
-        )
-
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="security_alerts",
-            column_name="severity",
-            column_definition="TEXT"
-        )
-
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="security_alerts",
-            column_name="risk_score",
-            column_definition="INTEGER"
-        )
-
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="security_alerts",
-            column_name="action",
-            column_definition="TEXT"
-        )
-
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="security_alerts",
-            column_name="endpoint",
-            column_definition="TEXT"
-        )
-
-        add_column_if_missing(
-            cursor=cursor,
-            table_name="security_alerts",
-            column_name="details",
-            column_definition="TEXT"
-        )
-
-        # 6. Insert a test account into the users table
+        # Insert default test account with hashed API key
         try:
             cursor.execute(
                 """
                 INSERT OR IGNORE INTO users
-                (
-                    id,
-                    username,
-                    api_key_hash,
-                    is_active,
-                    is_admin
-                )
-                VALUES
-                (?, ?, ?, ?, ?)
+                (id, username, api_key_hash, is_active, is_admin)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (
-                    1,
-                    "etienne_test",
-                    "test_token_123",
-                    1,
-                    1
-                )
+                (1, "etienne_test", hash_api_key("test_token_123"), 1, 1),
             )
-
             cursor.execute(
                 """
                 UPDATE users
@@ -234,20 +123,26 @@ def init_database() -> None:
                     is_admin = 1
                 WHERE id = ?
                 """,
-                (1,)
+                (1,),
             )
-
         except sqlite3.IntegrityError:
             pass
 
-        conn.commit()
+        # Migrate any legacy plaintext api_key_hash values in-place
+        cursor.execute("SELECT id, api_key_hash FROM users")
+        for row_id, stored_value in cursor.fetchall():
+            if stored_value and not is_hashed_api_key(stored_value):
+                cursor.execute(
+                    "UPDATE users SET api_key_hash = ? WHERE id = ?",
+                    (hash_api_key(stored_value), row_id),
+                )
 
-        print(f"🎉 Database schema initialized successfully! '{database_path}' is ready.")
+        conn.commit()
+        print(f"Database schema initialized successfully! '{database_path}' is ready.")
 
     except Exception:
         conn.rollback()
         raise
-
     finally:
         conn.close()
 

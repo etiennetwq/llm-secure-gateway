@@ -1,11 +1,12 @@
-"""Local Streamlit view over exported, cleaned gateway audit logs."""
+"""Local Streamlit analytics and human-in-the-loop review dashboard for gateway audit logs."""
 
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
+import sys
 
+import pandas as pd
 import streamlit as st
 
 # Keep `streamlit run dashboard/app.py` usable from the project root.
@@ -14,14 +15,85 @@ EXPORT_DIR = Path(os.getenv("GATEWAY_EXPORT_DIR", str(PROJECT_ROOT / "exports"))
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from analyze_logs import LogAnalysisError, calculate_metrics, load_and_clean_logs
+from analyze_logs import CleanedLogs, LogAnalysisError, calculate_metrics, load_and_clean_logs
 from dashboard.data import available_date_range, filter_logs_by_date
+from database import get_db_connection
 from detect_anomalies import detect_anomalous_users
+from security_alerts import export_reviewed_dataset, get_review_queue, review_security_alert
+
+
+def _load_logs_from_sqlite() -> CleanedLogs:
+    """Load chat_logs and security_alerts directly from SQLite without manual CSV export."""
+    conn = get_db_connection()
+    try:
+        chat_df = pd.read_sql_query(
+            "SELECT user_id, created_at, tokens_used, risk_score, risk_level FROM chat_logs",
+            conn,
+        )
+        alerts_df = pd.read_sql_query(
+            "SELECT user_id, timestamp, attack_type, risk_score, severity FROM security_alerts",
+            conn,
+        )
+    finally:
+        conn.close()
+
+    if not chat_df.empty:
+        chat_df["created_at"] = pd.to_datetime(chat_df["created_at"], errors="coerce")
+        chat_df = chat_df.dropna(subset=["created_at"])
+        chat_df["tokens_used"] = pd.to_numeric(chat_df["tokens_used"], errors="coerce")
+        chat_df["risk_score"] = pd.to_numeric(chat_df["risk_score"], errors="coerce")
+    if not alerts_df.empty:
+        alerts_df["timestamp"] = pd.to_datetime(alerts_df["timestamp"], errors="coerce")
+        alerts_df = alerts_df.dropna(subset=["timestamp"])
+        alerts_df["risk_score"] = pd.to_numeric(alerts_df["risk_score"], errors="coerce")
+
+    return CleanedLogs(chat_logs=chat_df, security_alerts=alerts_df, warnings=[])
+
+
+def _render_human_review_section() -> None:
+    """Human-in-the-loop alert review queue feeding back into threshold calibration."""
+    st.divider()
+    st.subheader("Human Review Queue (Threshold Calibration Loop)")
+    st.caption(
+        "Label blocked/flagged alerts as True Positive or False Positive, then export "
+        "labeled samples to `eval/reviewed_feedback.jsonl` for offline threshold re-tuning."
+    )
+
+    only_unreviewed = st.checkbox("Show only unreviewed alerts", value=True)
+    try:
+        queue = get_review_queue(only_unreviewed=only_unreviewed, limit=30)
+    except Exception as exc:
+        st.info(f"Review queue unavailable: {exc}")
+        return
+
+    if not queue:
+        st.success("No alerts waiting for review.")
+    else:
+        for item in queue[:10]:
+            with st.expander(
+                f"Alert #{item['id']} | {item['attack_type']} | score={item['risk_score']} | "
+                f"status={item['review_label'] or 'unreviewed'}"
+            ):
+                st.code((item["blocked_prompt"] or "")[:500], language="text")
+                c1, c2, c3 = st.columns(3)
+                if c1.button("True Positive (Attack)", key=f"tp_{item['id']}"):
+                    review_security_alert(item["id"], "true_positive")
+                    st.rerun()
+                if c2.button("False Positive (Benign)", key=f"fp_{item['id']}"):
+                    review_security_alert(item["id"], "false_positive")
+                    st.rerun()
+                if c3.button("Uncertain", key=f"unc_{item['id']}"):
+                    review_security_alert(item["id"], "uncertain")
+                    st.rerun()
+
+    if st.button("Export reviewed samples to eval/reviewed_feedback.jsonl"):
+        out_path = PROJECT_ROOT / "eval" / "reviewed_feedback.jsonl"
+        count = export_reviewed_dataset(out_path)
+        st.success(f"Exported {count} reviewed samples to `{out_path}`.")
 
 
 def render_dashboard() -> None:
-    """Display aggregate trends and rule-based leads without raw prompts or IPs."""
-
+    """Display aggregate trends, rule-based anomaly leads, and optional SQLite human review queue."""
     st.set_page_config(page_title="LLM Security Analytics", layout="wide")
     st.title("LLM Security Analytics")
     st.caption(
@@ -32,12 +104,25 @@ def render_dashboard() -> None:
         "Local use only. This dashboard has no login; do not expose it publicly."
     )
 
-    try:
-        logs = load_and_clean_logs(EXPORT_DIR)
-    except LogAnalysisError as error:
-        st.error(str(error))
-        st.info("Export local logs first with `python export_logs.py`.")
-        st.stop()
+    data_source = st.sidebar.radio(
+        "Data source",
+        options=["Exported CSV", "Live SQLite"],
+        index=0,
+    )
+
+    if data_source == "Exported CSV":
+        try:
+            logs = load_and_clean_logs(EXPORT_DIR)
+        except LogAnalysisError as error:
+            st.error(str(error))
+            st.info("Export local logs first with `python export_logs.py`.")
+            st.stop()
+    else:
+        try:
+            logs = _load_logs_from_sqlite()
+        except Exception as error:
+            st.error(f"Failed to load SQLite database: {error}")
+            st.stop()
 
     bounds = available_date_range(logs)
     if bounds:
@@ -113,6 +198,9 @@ def render_dashboard() -> None:
         with st.expander("Data-quality warnings"):
             for warning in logs.warnings:
                 st.write(f"- {warning}")
+
+    if data_source == "Live SQLite":
+        _render_human_review_section()
 
 
 if __name__ == "__main__":

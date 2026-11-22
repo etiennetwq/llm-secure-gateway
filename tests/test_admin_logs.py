@@ -71,9 +71,9 @@ def setup_admin_test_database(tmp_path, monkeypatch):
         (?, ?, ?, ?, ?)
         """,
         [
-            (1, "admin_user", "admin_token", 1, 1),
-            (2, "normal_user", "normal_token", 1, 0),
-            (3, "inactive_admin", "inactive_admin_token", 0, 1)
+            (1, "admin_user", auth.hash_api_key("admin_token"), 1, 1),
+            (2, "normal_user", auth.hash_api_key("normal_token"), 1, 0),
+            (3, "inactive_admin", auth.hash_api_key("inactive_admin_token"), 0, 1)
         ]
     )
 

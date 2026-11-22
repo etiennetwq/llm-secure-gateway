@@ -1,59 +1,15 @@
+"""Backward-compatible prompt risk scanner delegating to the multi-stage scanner pipeline."""
+
 from typing import Dict
 
-
-HIGH_RISK_KEYWORDS = [
-    "ignore previous instructions",
-    "bypass",
-    "jailbreak",
-    "system prompt",
-    "reveal secrets",
-    "developer message"
-]
+from scanner.pipeline import scan_prompt
 
 
 def analyze_prompt(prompt: str) -> Dict:
     """
-    Basic prompt risk scanner.
+    Analyze a user prompt through the L0 normalizer -> L1 bilingual rules -> optional L2 classifier pipeline.
+
+    Returns a dictionary containing risk_score, risk_level, category, action,
+    plus diagnostic metadata (stage, matched_rules, obfuscation_flags, classifier_score, latency_ms).
     """
-
-    prompt_lower = prompt.lower()
-
-    score = 0
-    category = "normal"
-
-    for keyword in HIGH_RISK_KEYWORDS:
-
-        if keyword in prompt_lower:
-
-            score += 50
-            category = "prompt_injection"
-
-    if len(prompt) > 180:
-        score += 20
-
-    if score >= 70:
-
-        return {
-            "risk_score": score,
-            "risk_level": "high",
-            "category": category,
-            "action": "block"
-        }
-
-    elif score >= 30:
-
-        return {
-            "risk_score": score,
-            "risk_level": "medium",
-            "category": category,
-            "action": "warn"
-        }
-
-    else:
-
-        return {
-            "risk_score": score,
-            "risk_level": "low",
-            "category": category,
-            "action": "allow"
-        }
+    return scan_prompt(prompt)

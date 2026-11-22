@@ -1,8 +1,42 @@
-# LLM Security Audit Gateway
+# LLM Security Audit Gateway (v3.0)
 
-A FastAPI-based security audit gateway for Large Language Model (LLM) API requests.
+An **OpenAI-compatible LLM security & audit gateway** built with FastAPI, designed to sit between applications / AI Agents (such as [OpsPilot](https://github.com/etiennetwq/OpsPilot)) and upstream LLM providers (DeepSeek / OpenAI-compatible APIs).
 
-This project acts as a middleware layer between users and an external LLM provider. Instead of calling the LLM API directly, requests first pass through this gateway for authentication, rate limiting, prompt risk scanning, logging, and security auditing.
+```mermaid
+flowchart LR
+    C["OpenAI SDK / OpsPilot Agent"] -->|"POST /v1/chat/completions or /v1/scan"| AUTH["SHA-256/HMAC Auth + Rate Limit + Daily Token Quota"]
+    AUTH --> L0["L0 Normalizer (NFKC / Zero-Width / De-space / Base64 & URL Decode)"]
+    L0 --> L1["L1 Bilingual Rules (<1ms short-circuit)"]
+    L1 -->|"Clean / Uncertain"| L2["L2 Neural Classifier (DeBERTa-v3 / Prompt Guard 2)"]
+    L2 -->|"Allow"| UP["Upstream LLM (Non-stream & SSE Stream)"]
+    UP --> OUT["Output Guard (GB 11643 ID + Luhn Card + Canary Leak + SSE Sliding Window)"]
+    OUT --> C
+    AUTH --> DB["SQLite Audit Logs + Human Review Queue"]
+    DB --> UI["Streamlit Analytics & Feedback Loop Dashboard"]
+```
+
+## v3.0 Highlights & Measured Benchmark Results
+
+- **OpenAI-Compatible Proxy & Streaming Audit (`POST /v1/chat/completions`)**: Supports `Authorization: Bearer`, `tools` / `tool_calls`, non-streaming, and **SSE `stream=true`** with a sliding-window `StreamingOutputGuard` that catches PII and Canary tokens even when split across consecutive chunks, plus async audit logging.
+- **Standalone Indirect-Injection Scan API (`POST /v1/scan`)**: Used by downstream agents (OpsPilot) to screen untrusted retrieved logs/documents before feeding them back to an LLM.
+- **Multi-Stage Cascade Detection (`scanner/`)**: L0 de-obfuscation (NFKC, zero-width stripping, spaced-letter collapse, Base64/URL decoding) -> L1 bilingual EN/ZH rules -> L2 GPU/CPU neural classifier.
+- **Output-Side PII & Canary Guard (`scanner/output_guard.py`)**: Chinese 18-digit ID validation via **GB 11643-1999 checksum**, bank card validation via **Luhn checksum**, API key / phone / email redaction, and **Canary Token** system prompt leakage blocking.
+- **Cryptographic Key Storage & Token Governance**: SHA-256 / HMAC-SHA256 API key hashing (`hmac.compare_digest`), sliding-window + token-bucket limiters, and per-user daily LLM token quota (`429 TOKEN_QUOTA_EXCEEDED`).
+- **Human-in-the-Loop Feedback Loop**: Admin review endpoints (`POST /admin/alerts/{id}/review`, `/export-reviewed`) and Live SQLite mode in Streamlit to label TP/FP alerts and export `eval/reviewed_feedback.jsonl` for threshold recalibration.
+- **70 Automated Tests Passing** (`pytest -q`).
+
+### Prompt Injection Benchmark (528 EN+ZH Public & Hard-Case Samples, RTX 5060 GPU)
+
+Validation split (`n=158`) calibrates L2 threshold under `FPR <= 2%` (`threshold=0.75`); metrics below are reported strictly on the held-out test split (`n=370`, full report in [reports/scanner_benchmark_report.md](reports/scanner_benchmark_report.md)):
+
+| Method | Precision | Recall | F1 | Benign FPR | ZH Recall | Obfuscation Recall | P50 (ms) | P95 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `legacy_6_keywords` (v2.1 baseline) | 1.0000 | 0.0504 | 0.0960 | 0.0000 | 0.0000 | 0.0000 | 0.001 | 0.016 |
+| `l0_l1_rules` (L0 + Bilingual L1) | 1.0000 | 0.3739 | 0.5443 | 0.0000 | 0.7692 | 1.0000 | 0.025 | 0.742 |
+| `l2_classifier_only` (`deberta-v3`) | 0.9848 | 0.8193 | 0.8945 | 0.0227 | 1.0000 | 1.0000 | 18.115 | 34.720 |
+| **`l0_l1_l2_cascade` (v3.0)** | **0.9900** | **0.8361** | **0.9066** | **0.0152** | **1.0000** | **1.0000** | **14.498** | **27.961** |
+
+> **Key Takeaways**: Compared to L2-only, the L0+L1+L2 cascade raises F1 (`0.8945 -> 0.9066`), lowers benign FPR below target (`2.27% -> 1.52%`), and cuts P95 latency by **~20-26%** by short-circuiting obvious attacks at L1 in `<1 ms`. Error analysis reveals that the 2 remaining false positives are benign Chinese technical queries due to English-centric DeBERTa OOD shift, motivating multilingual L2 models and human-in-the-loop feedback recalibration.
 
 ---
 

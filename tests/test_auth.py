@@ -41,7 +41,7 @@ def setup_test_database(tmp_path, monkeypatch):
         INSERT INTO users (id, username, api_key_hash, is_active)
         VALUES (?, ?, ?, ?)
         """,
-        (1, "active_user", "test_token_123", 1)
+        (1, "active_user", auth.hash_api_key("test_token_123"), 1)
     )
 
     cursor.execute(
@@ -49,7 +49,15 @@ def setup_test_database(tmp_path, monkeypatch):
         INSERT INTO users (id, username, api_key_hash, is_active)
         VALUES (?, ?, ?, ?)
         """,
-        (2, "inactive_user", "inactive_token_456", 0)
+        (2, "inactive_user", auth.hash_api_key("inactive_token_456"), 0)
+    )
+
+    cursor.execute(
+        """
+        INSERT INTO users (id, username, api_key_hash, is_active)
+        VALUES (?, ?, ?, ?)
+        """,
+        (3, "legacy_plaintext_user", "plaintext_not_allowed", 1)
     )
 
     conn.commit()
@@ -146,4 +154,35 @@ def test_missing_api_key_returns_401(tmp_path, monkeypatch):
         expected_error_code="MISSING_API_KEY",
         expected_message="Missing API key."
     )
+
+
+def test_plaintext_key_stored_in_db_is_rejected(tmp_path, monkeypatch):
+    setup_test_database(tmp_path, monkeypatch)
+
+    with pytest.raises(HTTPException) as exc_info:
+        auth.verify_api_key(x_api_key="plaintext_not_allowed")
+
+    assert exc_info.value.status_code == 401
+
+
+def test_verify_gateway_auth_supports_bearer_header(tmp_path, monkeypatch):
+    setup_test_database(tmp_path, monkeypatch)
+
+    user_id = auth.verify_gateway_auth(
+        x_api_key=None,
+        authorization="Bearer test_token_123",
+    )
+    assert user_id == 1
+
+
+def test_hash_api_key_uses_sha256_prefix_and_pepper(monkeypatch):
+    monkeypatch.delenv("GATEWAY_API_KEY_PEPPER", raising=False)
+    h1 = auth.hash_api_key("my-secret")
+    assert auth.is_hashed_api_key(h1)
+
+    monkeypatch.setenv("GATEWAY_API_KEY_PEPPER", "server-pepper-value")
+    h2 = auth.hash_api_key("my-secret")
+    assert auth.is_hashed_api_key(h2)
+    assert h1 != h2
+
     

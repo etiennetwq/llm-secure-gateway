@@ -44,6 +44,7 @@ A FastAPI-based LLM Security Audit Gateway with API key authentication, prompt s
 * Local Streamlit security analytics dashboard added in dashboard/
 * Simulated-data analytics report added in ANALYSIS_REPORT.md
 * Local-only Dockerfile and Compose configuration added
+* Docker Desktop/WSL 2 local runtime verified: Compose builds and starts the gateway and dashboard on loopback; health checks and the simulated analytics pipeline pass
 * Architecture diagram and SQLite ERD added in ARCHITECTURE.md
 * GitHub and resume portfolio copy added in PORTFOLIO.md
 
@@ -98,6 +99,7 @@ A FastAPI-based LLM Security Audit Gateway with API key authentication, prompt s
 * 2026-09-26: Added an isolated synthetic database-to-CSV-to-analytics integration test; full suite: 52 passed.
 * 2026-09-26: Added ANALYSIS_REPORT.md, ARCHITECTURE.md with ERD, and PORTFOLIO.md; synchronized README and deployment guidance.
 * 2026-09-26: Added a loopback-only Dockerfile/Compose demo with persistent named volumes and configurable SQLite path. YAML syntax was checked; Docker runtime was unavailable on the development host.
+* 2026-09-26: Installed Docker Desktop and WSL 2 on the development host; built and started both Compose services. Gateway health and dashboard HTTP checks passed. A container-only smoke test generated 20 simulated chats and 5 simulated alerts, exported them to CSV, calculated 25 logged events with a 20% blocked rate, and ran anomaly detection. The full local pytest suite passed: 52 tests.
 
 ## Known Issues
 
@@ -105,15 +107,15 @@ A FastAPI-based LLM Security Audit Gateway with API key authentication, prompt s
 * Rate limiter is currently in-memory and suitable for local/single-process development only
 * Prompt scanner is keyword-based; anomaly rules use demo thresholds and are not validated against labeled real-world incidents
 * Dashboard has no authentication and must not be exposed publicly
-* Container startup remains unverified because Docker is not installed on the current host
 * CSV analytics does not count authentication failures, rate-limit rejections, or provider failures
+* The local demo uses a predictable seeded admin credential; keep it on loopback only and do not use it with real users or expose it publicly
 
 ## Next Tasks
 
-1. Smoke-test the Compose demo on a Docker-enabled local machine.
-2. Replace plaintext API keys and the predictable seeded admin credential before any public deployment.
-3. Add authentication to the dashboard and move rate limiting to shared storage before multi-instance deployment.
-4. Expand audit event coverage and validate anomaly thresholds against reviewed data.
+1. Prepare a repeatable local portfolio walkthrough and sanitized screenshots showing gateway decisions, audit logs, Pandas metrics, anomaly explanations, and the dashboard; clearly label all simulated data.
+2. Synchronize README/DEPLOYMENT instructions with the verified Docker Compose workflow and document how to start, inspect, and stop the local demo without deleting its named volumes.
+3. Replace plaintext API keys and the predictable seeded admin credential before using real user data or sharing the service beyond localhost.
+4. If extending the prototype, expand audit event coverage and validate anomaly thresholds against reviewed data; add dashboard authentication and shared rate limiting before any multi-user or multi-instance use.
 
 ## Important Decisions
 
@@ -124,3 +126,4 @@ A FastAPI-based LLM Security Audit Gateway with API key authentication, prompt s
 * Keep commit messages concise and conventional-style
 * Treat PROJECT_STATUS.md as the source of truth for project progress
 * Trust latest uploaded source files and PROJECT_STATUS.md over older chat history
+* The intended delivery is a localhost-only portfolio demonstration, not a public Internet deployment; keep Compose port bindings on 127.0.0.1 and identify generated logs as simulated
