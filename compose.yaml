@@ -1,9 +1,36 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["prod"]
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway_dev_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["prod"]
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   gateway:
     build: .
     env_file: .env
     environment:
       DATABASE_PATH: /app/data/secure_gateway.db
+      DATABASE_URL: ${DATABASE_URL:-}
+      REDIS_URL: ${REDIS_URL:-}
     command: >-
       sh -c "python init_db.py && exec uvicorn main:app --host 0.0.0.0 --port 8000"
     ports:
@@ -45,3 +72,4 @@ services:
 volumes:
   gateway_data:
   gateway_exports:
+  postgres_data:

@@ -21,9 +21,9 @@ flowchart LR
 - **Standalone Indirect-Injection Scan API (`POST /v1/scan`)**: Used by downstream agents (OpsPilot) to screen untrusted retrieved logs/documents before feeding them back to an LLM.
 - **Multi-Stage Cascade Detection (`scanner/`)**: L0 de-obfuscation (NFKC, zero-width stripping, spaced-letter collapse, Base64/URL decoding) -> L1 bilingual EN/ZH rules -> L2 GPU/CPU neural classifier.
 - **Output-Side PII & Canary Guard (`scanner/output_guard.py`)**: Chinese 18-digit ID validation via **GB 11643-1999 checksum**, bank card validation via **Luhn checksum**, API key / phone / email redaction, and **Canary Token** system prompt leakage blocking.
-- **Cryptographic Key Storage & Token Governance**: SHA-256 / HMAC-SHA256 API key hashing (`hmac.compare_digest`), sliding-window + token-bucket limiters, and per-user daily LLM token quota (`429 TOKEN_QUOTA_EXCEEDED`).
+- **Cryptographic Key Storage & Multi-Instance Token Governance**: SHA-256 / HMAC-SHA256 API key hashing (`hmac.compare_digest`), sliding-window + token-bucket limiters, **atomic Redis Lua distributed rate limiting** (`REDIS_URL`), **PostgreSQL + SQLite dual storage adapter** (`DATABASE_URL`), per-user daily LLM token quota (`429 TOKEN_QUOTA_EXCEEDED`), and production `compose.yaml` (`--profile prod`).
 - **Human-in-the-Loop Feedback Loop**: Admin review endpoints (`POST /admin/alerts/{id}/review`, `/export-reviewed`) and Live SQLite mode in Streamlit to label TP/FP alerts and export `eval/reviewed_feedback.jsonl` for threshold recalibration.
-- **70 Automated Tests Passing** (`pytest -q`).
+- **74 Automated Tests Passing** (`pytest -q`).
 
 ### Prompt Injection Benchmark (528 EN+ZH Public & Hard-Case Samples, RTX 5060 GPU)
 
